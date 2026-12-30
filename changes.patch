@@ -1,0 +1,110 @@
+diff --git a/src/pricing.ts b/src/pricing.ts
+index c3571d4..1ab9876 100644
+--- a/src/pricing.ts
++++ b/src/pricing.ts
+@@ -21,6 +21,8 @@ export interface Runner {
+   selfHosted: boolean;
+   /** True when the label is not one we know, so the price is a guess. */
+   guessed: boolean;
++  /** Operating system named by the runner label. */
++  os: 'linux' | 'windows' | 'macos' | 'unknown';
+ }
+ 
+ const HOSTED_DEFAULT_TIMEOUT = 360;
+@@ -33,21 +35,22 @@ export function priceRunner(labels: string[]): Runner {
+   const base = { label, defaultTimeout: HOSTED_DEFAULT_TIMEOUT, standard: true, selfHosted: false, guessed: false };
+ 
+   const otherHost = all.some((x) => /^(depot|namespace|nscloud|blacksmith|buildjet|warp)-/.test(x));
+-  if (all.includes('self-hosted') || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true };
++  if (all.includes('self-hosted') || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true, os: 'unknown' as const };
+ 
+   const l = all.find((x) => /ubuntu|linux|windows|macos/.test(x)) ?? all[0] ?? '';
+-  if (l === 'ubuntu-slim') return { ...base, usdPerMinute: 0.002, defaultTimeout: SLIM_TIMEOUT };
++  const os: Runner['os'] = /macos/.test(l) ? 'macos' : /windows/.test(l) ? 'windows' : /ubuntu|linux/.test(l) ? 'linux' : 'unknown';
++  if (l === 'ubuntu-slim') return { ...base, os, usdPerMinute: 0.002, defaultTimeout: SLIM_TIMEOUT };
+ 
+   if (/^macos-/.test(l)) {
+-    if (/xlarge$/.test(l)) return { ...base, usdPerMinute: 0.102, standard: false };
+-    if (/large$/.test(l)) return { ...base, usdPerMinute: 0.077, standard: false };
+-    return { ...base, usdPerMinute: 0.062 };
++    if (/xlarge$/.test(l)) return { ...base, os, usdPerMinute: 0.102, standard: false };
++    if (/large$/.test(l)) return { ...base, os, usdPerMinute: 0.077, standard: false };
++    return { ...base, os, usdPerMinute: 0.062 };
+   }
+ 
+-  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, usdPerMinute: 0.006 };
+-  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 0.005 };
+-  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, usdPerMinute: 0.01 };
+-  if (/^windows-\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 0.01 };
++  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 0.006 };
++  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 0.005 };
++  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
++  if (/^windows-\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
+ 
+   // Larger runners have names chosen by the organisation, usually with the core count in them.
+   const cores = Number(/(\d+)[-_ ]?(?:v?cpus?|cores?)\b/.exec(l)?.[1] ?? 0);
+@@ -55,9 +58,9 @@ export function priceRunner(labels: string[]): Runner {
+     const arm = /arm/.test(l);
+     const table = /windows/.test(l) ? (arm ? WINDOWS_ARM : WINDOWS_X64) : arm ? LINUX_ARM : LINUX_X64;
+     const usd = table[cores];
+-    if (usd !== undefined) return { ...base, usdPerMinute: usd, standard: false, guessed: true };
++    if (usd !== undefined) return { ...base, os, usdPerMinute: usd, standard: false, guessed: true };
+   }
+-  return { ...base, usdPerMinute: /windows/.test(l) ? 0.01 : 0.006, guessed: true };
++  return { ...base, os, usdPerMinute: /windows/.test(l) ? 0.01 : 0.006, guessed: true };
+ }
+ 
+ /** GitHub rounds every job up to a whole minute. */
+diff --git a/src/scan.ts b/src/scan.ts
+index 3e55a43..eed4a3b 100644
+--- a/src/scan.ts
++++ b/src/scan.ts
+@@ -49,7 +49,7 @@ export function scan(repo: Repo, o: ScanOptions): ScanResult {
+         fixable: true,
+       });
+     }
+-    const macs = group.filter((g) => g.runner.usdPerMinute >= 0.062);
++    const macs = group.filter((g) => g.runner.os === 'macos');
+     if (macs.length) {
+       findings.push({ level: 'medium', where, problem: `uses macOS on every push, which costs 10 times as much as Linux`, usd: worstCost(macs, o), fixable: false });
+     }
+diff --git a/test/scan.test.ts b/test/scan.test.ts
+new file mode 100644
+index 0000000..37bbf35
+--- /dev/null
++++ b/test/scan.test.ts
+@@ -0,0 +1,34 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { scan } from '../src/scan.ts';
++import { wf } from './helpers.ts';
++
++function findingsFor(runsOn: string) {
++  const workflow = wf(`on: push
++jobs:
++  build:
++    runs-on: ${runsOn}
++    timeout-minutes: 30
++    steps: []
++`);
++  const result = scan(
++    { workflows: [workflow], errors: [] },
++    { scenario: { branch: 'feature/x', defaultBranch: 'main', pullRequest: true }, pushes: 50, gap: 5 },
++  );
++  return result.findings;
++}
++
++test('does not call large Linux or Windows runners macOS', () => {
++  for (const runsOn of ['ubuntu-latest-64-cores', 'windows-latest-16-cores']) {
++    const problems = findingsFor(runsOn).map((f) => f.problem);
++    assert.ok(!problems.some((p) => p.includes('uses macOS')), `${runsOn}: ${problems.join('; ')}`);
++  }
++});
++
++test('still reports macOS runners', () => {
++  for (const runsOn of ['macos-latest', 'macos-15-large', 'macos-15-xlarge']) {
++    const finding = findingsFor(runsOn).find((f) => f.problem.includes('uses macOS'));
++    assert.ok(finding, runsOn);
++    assert.equal(finding.level, 'medium');
++  }
++});
