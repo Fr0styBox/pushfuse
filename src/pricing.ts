@@ -21,6 +21,8 @@ export interface Runner {
   selfHosted: boolean;
   /** True when the label is not one we know, so the price is a guess. */
   guessed: boolean;
+  /** Operating system named by the runner label. */
+  os: 'linux' | 'windows' | 'macos' | 'unknown';
 }
 
 const HOSTED_DEFAULT_TIMEOUT = 360;
@@ -33,21 +35,22 @@ export function priceRunner(labels: string[]): Runner {
   const base = { label, defaultTimeout: HOSTED_DEFAULT_TIMEOUT, standard: true, selfHosted: false, guessed: false };
 
   const otherHost = all.some((x) => /^(depot|namespace|nscloud|blacksmith|buildjet|warp)-/.test(x));
-  if (all.includes('self-hosted') || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true };
+  if (all.includes('self-hosted') || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true, os: 'unknown' as const };
 
   const l = all.find((x) => /ubuntu|linux|windows|macos/.test(x)) ?? all[0] ?? '';
-  if (l === 'ubuntu-slim') return { ...base, usdPerMinute: 0.002, defaultTimeout: SLIM_TIMEOUT };
+  const os: Runner['os'] = /macos/.test(l) ? 'macos' : /windows/.test(l) ? 'windows' : /ubuntu|linux/.test(l) ? 'linux' : 'unknown';
+  if (l === 'ubuntu-slim') return { ...base, os, usdPerMinute: 0.002, defaultTimeout: SLIM_TIMEOUT };
 
   if (/^macos-/.test(l)) {
-    if (/xlarge$/.test(l)) return { ...base, usdPerMinute: 0.102, standard: false };
-    if (/large$/.test(l)) return { ...base, usdPerMinute: 0.077, standard: false };
-    return { ...base, usdPerMinute: 0.062 };
+    if (/xlarge$/.test(l)) return { ...base, os, usdPerMinute: 0.102, standard: false };
+    if (/large$/.test(l)) return { ...base, os, usdPerMinute: 0.077, standard: false };
+    return { ...base, os, usdPerMinute: 0.062 };
   }
 
-  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, usdPerMinute: 0.006 };
-  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 0.005 };
-  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, usdPerMinute: 0.01 };
-  if (/^windows-\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 0.01 };
+  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 0.006 };
+  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 0.005 };
+  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
+  if (/^windows-\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
 
   // Larger runners have names chosen by the organisation, usually with the core count in them.
   const cores = Number(/(\d+)[-_ ]?(?:v?cpus?|cores?)\b/.exec(l)?.[1] ?? 0);
@@ -55,9 +58,9 @@ export function priceRunner(labels: string[]): Runner {
     const arm = /arm/.test(l);
     const table = /windows/.test(l) ? (arm ? WINDOWS_ARM : WINDOWS_X64) : arm ? LINUX_ARM : LINUX_X64;
     const usd = table[cores];
-    if (usd !== undefined) return { ...base, usdPerMinute: usd, standard: false, guessed: true };
+    if (usd !== undefined) return { ...base, os, usdPerMinute: usd, standard: false, guessed: true };
   }
-  return { ...base, usdPerMinute: /windows/.test(l) ? 0.01 : 0.006, guessed: true };
+  return { ...base, os, usdPerMinute: /windows/.test(l) ? 0.01 : 0.006, guessed: true };
 }
 
 /** GitHub rounds every job up to a whole minute. */

@@ -7428,26 +7428,27 @@ function priceRunner(labels) {
   const all = labels.map((l2) => l2.toLowerCase());
   const base = { label, defaultTimeout: HOSTED_DEFAULT_TIMEOUT, standard: true, selfHosted: false, guessed: false };
   const otherHost = all.some((x) => /^(depot|namespace|nscloud|blacksmith|buildjet|warp)-/.test(x));
-  if (all.includes("self-hosted") || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true };
+  if (all.includes("self-hosted") || otherHost) return { ...base, usdPerMinute: 0, standard: false, selfHosted: true, os: "unknown" };
   const l = all.find((x) => /ubuntu|linux|windows|macos/.test(x)) ?? all[0] ?? "";
-  if (l === "ubuntu-slim") return { ...base, usdPerMinute: 2e-3, defaultTimeout: SLIM_TIMEOUT };
+  const os = /macos/.test(l) ? "macos" : /windows/.test(l) ? "windows" : /ubuntu|linux/.test(l) ? "linux" : "unknown";
+  if (l === "ubuntu-slim") return { ...base, os, usdPerMinute: 2e-3, defaultTimeout: SLIM_TIMEOUT };
   if (/^macos-/.test(l)) {
-    if (/xlarge$/.test(l)) return { ...base, usdPerMinute: 0.102, standard: false };
-    if (/large$/.test(l)) return { ...base, usdPerMinute: 0.077, standard: false };
-    return { ...base, usdPerMinute: 0.062 };
+    if (/xlarge$/.test(l)) return { ...base, os, usdPerMinute: 0.102, standard: false };
+    if (/large$/.test(l)) return { ...base, os, usdPerMinute: 0.077, standard: false };
+    return { ...base, os, usdPerMinute: 0.062 };
   }
-  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, usdPerMinute: 6e-3 };
-  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 5e-3 };
-  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, usdPerMinute: 0.01 };
-  if (/^windows-\d\d-arm$/.test(l)) return { ...base, usdPerMinute: 0.01 };
+  if (/^ubuntu-(latest|\d\d\.\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 6e-3 };
+  if (/^ubuntu-\d\d\.\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 5e-3 };
+  if (/^windows-(latest|20\d\d)$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
+  if (/^windows-\d\d-arm$/.test(l)) return { ...base, os, usdPerMinute: 0.01 };
   const cores = Number(/(\d+)[-_ ]?(?:v?cpus?|cores?)\b/.exec(l)?.[1] ?? 0);
   if (cores) {
     const arm = /arm/.test(l);
     const table = /windows/.test(l) ? arm ? WINDOWS_ARM : WINDOWS_X64 : arm ? LINUX_ARM : LINUX_X64;
     const usd2 = table[cores];
-    if (usd2 !== void 0) return { ...base, usdPerMinute: usd2, standard: false, guessed: true };
+    if (usd2 !== void 0) return { ...base, os, usdPerMinute: usd2, standard: false, guessed: true };
   }
-  return { ...base, usdPerMinute: /windows/.test(l) ? 0.01 : 6e-3, guessed: true };
+  return { ...base, os, usdPerMinute: /windows/.test(l) ? 0.01 : 6e-3, guessed: true };
 }
 var billedMinutes = (minutes) => minutes <= 0 ? 0 : Math.max(1, Math.ceil(minutes));
 
